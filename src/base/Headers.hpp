@@ -9,11 +9,10 @@
  * constants/macros that are shared by the Eternal Terminal binaries.
  */
 
-#ifndef CPPHTTPLIB_OPENSSL_SUPPORT
-#define CPPHTTPLIB_OPENSSL_SUPPORT (1)
-#endif
-// httplib has to come before windows.h
-#include "httplib.h"
+// iOS Swift port: httplib.h is only used by TelemetryService (not linked in
+// the Swift port) and it transitively requires OpenSSL when
+// CPPHTTPLIB_OPENSSL_SUPPORT is defined — neither of which we ship to the
+// XCFramework. The include is dead weight for client-only code.
 
 #if __FreeBSD__
 #define _WITH_GETLINE
