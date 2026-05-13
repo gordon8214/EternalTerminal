@@ -1,6 +1,7 @@
 #include "TerminalClient.hpp"
 
-#include "TelemetryService.hpp"
+// TelemetryService stripped for iOS Swift port (Datadog/Sentry telemetry is
+// App Store-hostile and the file is not linked).
 #include "TunnelUtils.hpp"
 
 namespace et {
@@ -54,12 +55,10 @@ TerminalClient::TerminalClient(
       } else {
         auto authSockEnv = getenv("SSH_AUTH_SOCK");
         if (!authSockEnv) {
-          CLOG(INFO, "stdout")
-              << "Missing environment variable SSH_AUTH_SOCK.  Are you sure "
-                 "you "
-                 "ran ssh-agent first?"
-              << endl;
-          exit(1);
+          throw std::runtime_error(
+              "SSH_AUTH_SOCK environment variable not set; SSH agent "
+              "forwarding requires it (iOS Swift port: do not pass "
+              "forwardSshAgent=true).");
         }
         authSock.assign(authSockEnv);
       }
@@ -70,9 +69,8 @@ TerminalClient::TerminalClient(
       }
     }
   } catch (const std::runtime_error& ex) {
-    CLOG(INFO, "stdout") << "Error establishing port forward: " << ex.what()
-                         << endl;
-    exit(1);
+    throw std::runtime_error(std::string("Error establishing port forward: ") +
+                             ex.what());
   }
 
   connection = shared_ptr<ClientConnection>(
@@ -103,15 +101,16 @@ TerminalClient::TerminalClient(
             if (connection->readPacket(&initialResponsePacket)) {
               if (initialResponsePacket.getHeader() !=
                   EtPacketType::INITIAL_RESPONSE) {
-                CLOG(INFO, "stdout") << "Error: Missing initial response\n";
-                STFATAL << "Missing initial response!";
+                throw std::runtime_error(
+                    "Missing initial response from server (received "
+                    "unexpected packet type)");
               }
               auto initialResponse = stringToProto<InitialResponse>(
                   initialResponsePacket.getPayload());
               if (initialResponse.has_error()) {
-                CLOG(INFO, "stdout") << "Error initializing connection: "
-                                     << initialResponse.error() << endl;
-                exit(1);
+                throw std::runtime_error(
+                    std::string("Server initialization error: ") +
+                    initialResponse.error());
               }
               fail = false;
               break;
@@ -127,14 +126,12 @@ TerminalClient::TerminalClient(
         }
       }
     } catch (const runtime_error& err) {
-      LOG(INFO) << "Could not make initial connection to server";
-      CLOG(INFO, "stdout") << "Could not make initial connection to "
-                           << _socketEndpoint << ": " << err.what() << endl;
-      exit(1);
+      LOG(INFO) << "Could not make initial connection to server: "
+                << err.what();
+      throw std::runtime_error(
+          std::string("Could not make initial connection: ") + err.what());
     }
 
-    TelemetryService::get()->logToDatadog("Connection Established",
-                                          el::Level::Info, __FILE__, __LINE__);
     break;
   }
   VLOG(1) << "Client created with id: " << connection->getId();
@@ -322,7 +319,9 @@ void TerminalClient::run(const string& command, const bool noexit) {
               LOG(INFO) << "Got a keepalive";
               break;
             default:
-              STFATAL << "Unknown packet type: " << int(packetType);
+              throw std::runtime_error(
+                  "Unknown terminal packet type: " +
+                  std::to_string(int(packetType)));
           }
         }
       }
