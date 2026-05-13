@@ -181,13 +181,53 @@ const int MAX_CLIENT_KEEP_ALIVE_DURATION = 5;
 // allow enough time.
 const int SERVER_KEEP_ALIVE_DURATION = 11;
 
-#if defined(__ANDROID__)
-#define STFATAL LOG(FATAL) << "No Stack Trace on Android" << endl
+// iOS Swift port: STFATAL throws std::runtime_error instead of calling
+// LOG(FATAL) (which under easylogging++ defaults to abort()). Library code
+// must not terminate the host app on internal invariants — the upstream
+// `BackedReader` / `BackedWriter` / `CryptoHandler` / FATAL_FAIL paths all
+// expand to this macro, so converting the macro itself covers every site
+// without per-site patching.
+//
+// The destructor throws, which is permitted with `noexcept(false)` but
+// degrades to `std::terminate` if it fires during stack unwinding. The
+// patched `TerminalClient.cpp` no longer has `catch { STFATAL << ... }`
+// patterns, and upstream's other reachable STFATAL sites are not inside
+// `catch` blocks either (verified by `grep -B5 STFATAL src/base src/terminal`).
+//
+// STERROR (non-fatal stack-trace logger) is left alone — `LOG(ERROR)` does
+// not call abort(), and reachable STERROR sites legitimately want a logged
+// error rather than an exception.
+namespace et {
+namespace fatal {
+class ThrowingFatal {
+ public:
+  ThrowingFatal(const char* file, unsigned line) : file_(file), line_(line) {}
+  template <typename T>
+  ThrowingFatal& operator<<(const T& v) {
+    stream_ << v;
+    return *this;
+  }
+  // Manipulator overload for `<< endl` etc. — we keep exception messages
+  // single-line, so swallow the manipulator silently.
+  ThrowingFatal& operator<<(std::ostream& (*)(std::ostream&)) { return *this; }
+  [[noreturn]] ~ThrowingFatal() noexcept(false) {
+    throw std::runtime_error(std::string(file_) + ":" +
+                             std::to_string(line_) + ": " + stream_.str());
+  }
 
+ private:
+  std::ostringstream stream_;
+  const char* file_;
+  unsigned line_;
+};
+}  // namespace fatal
+}  // namespace et
+
+#define STFATAL ::et::fatal::ThrowingFatal(__FILE__, __LINE__)
+
+#if defined(__ANDROID__)
 #define STERROR LOG(ERROR) << "No Stack Trace on Android" << endl
 #else
-#define STFATAL LOG(FATAL) << "Stack Trace: " << endl << ust::generate()
-
 #define STERROR LOG(ERROR) << "Stack Trace: " << endl << ust::generate()
 #endif
 
